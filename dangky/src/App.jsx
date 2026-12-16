@@ -377,9 +377,9 @@ function App() {
         <div className="hero-content">
           <h1>ĐĂNG KÝ LỊCH LÀM VIỆC</h1>
           <p className="hero-desc">
-            Chủ động đặt lịch để được hỗ trợ nhanh chóng khi đến làm việc.
+            Chủ động đặt lịch để được hỗ trợ nhanh chóng khi đến làm việc
             <br />
-            Nghệ sĩ có thể tra cứu trước dữ liệu các ca khúc của mình trên hệ thống của trung tâm.
+            Nghệ sĩ có thể tra cứu trước dữ liệu các ca khúc của mình trên hệ thống của trung tâm
           </p>
         </div>
 
@@ -688,7 +688,7 @@ function App() {
               </div>
               <div className="note-item">
                 <span className="check-icon">✓</span>
-                <span>nếu có thay đổi lịch hẹn, hãy liên hệ qua zalo ( bấm vào liên kết Zalo APPA CMC )</span>
+                <span>Nếu có thay đổi lịch hẹn, hãy liên hệ qua zalo (bấm vào liên kết Zalo APPA CMC)</span>
               </div>
             </div>
           </div>
