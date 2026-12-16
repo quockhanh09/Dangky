@@ -39,6 +39,36 @@ const INITIAL_TIME_SLOTS = [
 
 const MINIMUM_NOTICE_IN_HOURS = 3
 
+// Chuẩn hóa mọi chuỗi ngày (VD: "Thứ Năm, 24/12/2026" hoặc ISO date) về dạng "DD/MM/YYYY" để tránh lệch key với Google Sheet
+function normalizeDateKey(rawDate) {
+  if (!rawDate) return ''
+  const str = String(rawDate).trim()
+  const ddmmyyyyMatch = str.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/)
+  if (ddmmyyyyMatch) {
+    const day = ddmmyyyyMatch[1].padStart(2, '0')
+    const month = ddmmyyyyMatch[2].padStart(2, '0')
+    const year = ddmmyyyyMatch[3]
+    return `${day}/${month}/${year}`
+  }
+  const parsed = new Date(str)
+  if (!Number.isNaN(parsed.getTime())) {
+    const day = String(parsed.getDate()).padStart(2, '0')
+    const month = String(parsed.getMonth() + 1).padStart(2, '0')
+    const year = parsed.getFullYear()
+    return `${day}/${month}/${year}`
+  }
+  return str
+}
+
+// Chuẩn hóa khung giờ (VD: "09:00-10:00" hoặc "09:00 - 10:00" -> "09:00 - 10:00")
+function normalizeSlotKey(rawSlot) {
+  if (!rawSlot) return ''
+  return String(rawSlot)
+    .trim()
+    .replace(/\s*-\s*/g, ' - ')
+    .replace(/\s+/g, ' ')
+}
+
 function getSlotStartTime(slot, selectedDate) {
   const [hour, minute] = slot.time.split(' - ')[0].split(':').map(Number)
   return new Date(selectedDate.year, selectedDate.month, selectedDate.day, hour, minute)
@@ -86,17 +116,35 @@ function App() {
   const [loading, setLoading] = useState(false)
   const [showModal, setShowModal] = useState(false)
 
-  // Cấu trúc: { [selectedDateStr]: { [slotTime]: count } }
+  // Cấu trúc đã chuẩn hóa: { ["DD/MM/YYYY"]: { ["HH:mm - HH:mm"]: count } }
   const [bookings, setBookings] = useState({})
 
   const fetchBookedSlots = useCallback(async () => {
     try {
-      const res = await fetch(`${GOOGLE_SCRIPT_URL}?action=getBookings`, {
-        method: 'GET'
+      const res = await fetch(`${GOOGLE_SCRIPT_URL}?action=getBookings&_t=${Date.now()}`, {
+        method: 'GET',
+        cache: 'no-store'
       })
       const json = await res.json()
-      if (json && json.status === 'ok' && json.bookedMap) {
-        setBookings(json.bookedMap)
+      const rawMap = json?.bookedMap || json?.data || (json && typeof json === 'object' && !json.status ? json : null)
+
+      if (rawMap && typeof rawMap === 'object') {
+        const normalizedMap = {}
+        Object.entries(rawMap).forEach(([rawDate, slotsObj]) => {
+          const dateKey = normalizeDateKey(rawDate)
+          if (!dateKey || !slotsObj || typeof slotsObj !== 'object') return
+
+          if (!normalizedMap[dateKey]) {
+            normalizedMap[dateKey] = {}
+          }
+
+          Object.entries(slotsObj).forEach(([rawSlot, count]) => {
+            const slotKey = normalizeSlotKey(rawSlot)
+            const numericCount = Number(count) || 0
+            normalizedMap[dateKey][slotKey] = (normalizedMap[dateKey][slotKey] || 0) + numericCount
+          })
+        })
+        setBookings(normalizedMap)
       }
     } catch (err) {
       console.error('Không thể tải dữ liệu slot đã đặt:', err)
@@ -191,20 +239,28 @@ function App() {
 
   const activeSlotObj = timeSlotsWithStatus.find((slot) => slot.id === selectedSlot)
 
+  // Key chuẩn hóa "DD/MM/YYYY" để tra cứu số lượt đặt
+  const selectedDateKey = useMemo(() => {
+    if (!selectedDate) return ''
+    const dayFormatted = String(selectedDate.day).padStart(2, '0')
+    const monthFormatted = String(selectedDate.month + 1).padStart(2, '0')
+    return `${dayFormatted}/${monthFormatted}/${selectedDate.year}`
+  }, [selectedDate])
+
+  // Chuỗi hiển thị đầy đủ gửi lên Sheet & UI
   const selectedDateStr = useMemo(() => {
     if (!selectedDate) return '--'
     const dayOfWeekNames = ['Chủ Nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy']
     const dateObj = new Date(selectedDate.year, selectedDate.month, selectedDate.day)
     const dayName = dayOfWeekNames[dateObj.getDay()]
-    const dayFormatted = String(selectedDate.day).padStart(2, '0')
-    const monthFormatted = String(selectedDate.month + 1).padStart(2, '0')
-    return `${dayName}, ${dayFormatted}/${monthFormatted}/${selectedDate.year}`
-  }, [selectedDate])
+    return `${dayName}, ${selectedDateKey}`
+  }, [selectedDate, selectedDateKey])
 
-  const getSlotBookedCount = (slotTime) => {
-    if (!selectedDateStr || !bookings[selectedDateStr]) return 0
-    return bookings[selectedDateStr][slotTime] || 0
-  }
+  const getSlotBookedCount = useCallback((slotTime) => {
+    if (!selectedDateKey || !bookings[selectedDateKey]) return 0
+    const normalizedSlot = normalizeSlotKey(slotTime)
+    return bookings[selectedDateKey][normalizedSlot] || 0
+  }, [selectedDateKey, bookings])
 
   const isActiveSlotBookable = !!activeSlotObj &&
     !activeSlotObj.isTooSoon &&
@@ -314,21 +370,26 @@ function App() {
         return
       }
 
-      if (result.status !== 'success') {
+      if (result.status !== 'success' && result.status !== 'ok') {
         throw new Error(result.message || 'Không thể lưu đăng ký.')
       }
 
+      // Cập nhật ngay số slot đã đặt trên giao diện theo key chuẩn hóa DD/MM/YYYY
+      const normalizedSlot = normalizeSlotKey(slotTimeValue)
       setBookings((prev) => {
-        const dateBookings = prev[selectedDateStr] || {}
-        const currentSlotCount = dateBookings[slotTimeValue] || 0
+        const dateBookings = prev[selectedDateKey] || {}
+        const currentSlotCount = dateBookings[normalizedSlot] || 0
         return {
           ...prev,
-          [selectedDateStr]: {
+          [selectedDateKey]: {
             ...dateBookings,
-            [slotTimeValue]: currentSlotCount + 1
+            [normalizedSlot]: currentSlotCount + 1
           }
         }
       })
+
+      // Đồng bộ lại từ server để đảm bảo chính xác tuyệt đối
+      fetchBookedSlots()
 
       setConfirmedPhone(trimmedPhone)
       setLoading(false)
@@ -491,7 +552,8 @@ function App() {
                   <div className="slots-grid-2col">
                     {timeSlotsWithStatus.map((slot) => {
                       const bookedCount = getSlotBookedCount(slot.time)
-                      const isFull = bookedCount >= MAX_SLOTS_PER_TIME
+                      const remainingSlots = Math.max(0, MAX_SLOTS_PER_TIME - bookedCount)
+                      const isFull = remainingSlots === 0
                       const isLocked = isFull || slot.isTooSoon
                       const isSelected = selectedSlot === slot.id && !isLocked
 
@@ -513,7 +575,7 @@ function App() {
                               ? '(Đã kín)'
                               : slot.isTooSoon
                                 ? '(Cần đặt trước 3 tiếng)'
-                                : `(Còn ${MAX_SLOTS_PER_TIME - bookedCount}/${MAX_SLOTS_PER_TIME} slot)`}
+                                : `(Còn ${remainingSlots}/${MAX_SLOTS_PER_TIME} slot)`}
                           </span>
                         </button>
                       )
