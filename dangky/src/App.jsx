@@ -874,7 +874,7 @@ function App() {
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-icon">&#10003;</div>
             <h3>Đăng ký thành công!</h3>
-            <p>Thông tin lịch hẹn đã được gửi tới Zalo của số điện thoại <b>{confirmedPhone || phone}</b>.</p>
+            <p>Thông tin lịch hẹn chúng tôi đã ghi nhận của số điện thoại và xác nhận qua Zalo <b>{confirmedPhone || phone}</b>.</p>
             <button className="modal-close" onClick={() => setShowModal(false)}>Đóng</button>
           </div>
         </div>
