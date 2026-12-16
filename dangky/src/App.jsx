@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useEffect, useState, useMemo, useCallback } from 'react'
 import './App.css'
 
 import logoAppa from './assets/Appa-cmc-nen-toi - Copy.png'
@@ -6,17 +6,18 @@ import logoAppaF from './assets/Appa-cmc-chu-trang-(trong-suot).png'
 import heroBg from './assets/Frame-1629.png'
 import ptBg from './assets/PT.png'
 import zaloIcon from './assets/icons8-zalo-50.png'
+import qrZalo from './assets/qr-zalo.jpg'
 
 const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzD7AVwQoWvYkUyzHGVM9XFqvwAm8cX5C_kkn_MExe7u_S0EE-H7xsYJvw6JLrBB5ks/exec'
 
-const BOOKINGS_ENABLED = false
-const MAX_SLOTS_PER_TIME = 3 
+const BOOKINGS_ENABLED = true
+const MAX_SLOTS_PER_TIME = 3
 const HOLIDAYS = [
-  '01/01', 
-  '30/04',  
+  '01/01',
+  '30/04',
   '01/05',
-  '02/09', 
-  '03/09', 
+  '02/09',
+  '03/09',
 ]
 
 const MONTHS = [
@@ -36,11 +37,61 @@ const INITIAL_TIME_SLOTS = [
   { id: 7, time: '16:00 - 17:00' },
 ]
 
+const MINIMUM_NOTICE_IN_HOURS = 2
+const LAST_WORKING_HOUR = 17
+
+function getSlotStartTime(slot, selectedDate) {
+  const [hour, minute] = slot.time.split(' - ')[0].split(':').map(Number)
+  return new Date(selectedDate.year, selectedDate.month, selectedDate.day, hour, minute)
+}
+
+function getSlotEndHour(slot) {
+  return Number(slot.time.split(' - ')[1].split(':')[0])
+}
+
+function getAvailableTimeSlots(selectedDate, currentTime) {
+  if (!selectedDate) return []
+
+  const today = new Date(
+    currentTime.getFullYear(),
+    currentTime.getMonth(),
+    currentTime.getDate()
+  )
+  const selectedDay = new Date(
+    selectedDate.year,
+    selectedDate.month,
+    selectedDate.day
+  )
+
+  if (selectedDay < today) return []
+
+  const earliestStartTime = new Date(currentTime)
+  earliestStartTime.setHours(currentTime.getHours() + MINIMUM_NOTICE_IN_HOURS)
+  const isToday = selectedDay.getTime() === today.getTime()
+
+  return INITIAL_TIME_SLOTS.filter((slot) => (
+    getSlotEndHour(slot) <= LAST_WORKING_HOUR &&
+    (!isToday || getSlotStartTime(slot, selectedDate) >= earliestStartTime)
+  ))
+}
+
 function App() {
-  const [currentMonth, setCurrentMonth] = useState(7) // Tháng 8 (index 7)
-  const [currentYear, setCurrentYear] = useState(2026)
-  const [selectedDate, setSelectedDate] = useState({ year: 2026, month: 7, day: 28 })
-  const [selectedSlot, setSelectedSlot] = useState(1)
+  const [currentTime, setCurrentTime] = useState(() => new Date())
+  const [currentMonth, setCurrentMonth] = useState(() => currentTime.getMonth())
+  const [currentYear, setCurrentYear] = useState(() => currentTime.getFullYear())
+  const [selectedDate, setSelectedDate] = useState(() => ({
+    year: currentTime.getFullYear(),
+    month: currentTime.getMonth(),
+    day: currentTime.getDate()
+  }))
+  const [selectedSlot, setSelectedSlot] = useState(() => {
+    const today = {
+      year: currentTime.getFullYear(),
+      month: currentTime.getMonth(),
+      day: currentTime.getDate()
+    }
+    return getAvailableTimeSlots(today, currentTime)[0]?.id ?? null
+  })
 
   const [artistName, setArtistName] = useState('')
   const [stageName, setStageName] = useState('')
@@ -48,18 +99,38 @@ function App() {
   const [musicChannel, setMusicChannel] = useState('')
   const [phone, setPhone] = useState('')
   const [email, setEmail] = useState('')
+  const [confirmedPhone, setConfirmedPhone] = useState('')
   const [errors, setErrors] = useState({})
   const [loading, setLoading] = useState(false)
   const [showModal, setShowModal] = useState(false)
 
-  const [bookings, setBookings] = useState({
-    'Thứ Sáu, 28/08/2026': { 2: 3 } 
-  })
+  // Cấu trúc: { [selectedDateStr]: { [slotTime]: count } }
+  const [bookings, setBookings] = useState({})
+
+  const fetchBookedSlots = useCallback(async () => {
+    try {
+      const res = await fetch(`${GOOGLE_SCRIPT_URL}?action=getBookings`, {
+        method: 'GET'
+      })
+      const json = await res.json()
+      if (json && json.status === 'ok' && json.bookedMap) {
+        setBookings(json.bookedMap)
+      }
+    } catch (err) {
+      console.error('Không thể tải dữ liệu slot đã đặt:', err)
+    }
+  }, [])
+
+  useEffect(() => {
+    fetchBookedSlots()
+    const timer = window.setInterval(() => setCurrentTime(new Date()), 60_000)
+    return () => window.clearInterval(timer)
+  }, [fetchBookedSlots])
 
   const checkIsDisabledDate = (year, month, day) => {
     const dateObj = new Date(year, month, day)
     const dayOfWeek = dateObj.getDay()
-    
+
     if (dayOfWeek === 0 || dayOfWeek === 6) {
       return true
     }
@@ -78,7 +149,7 @@ function App() {
     const firstDay = new Date(currentYear, currentMonth, 1).getDay()
     const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate()
     const days = []
-    
+
     const prevMonthDays = new Date(currentYear, currentMonth, 0).getDate()
     const prevMonth = currentMonth === 0 ? 11 : currentMonth - 1
     const prevYear = currentMonth === 0 ? currentYear - 1 : currentYear
@@ -86,8 +157,8 @@ function App() {
     for (let i = firstDay - 1; i >= 0; i--) {
       const day = prevMonthDays - i
       const isDisabled = checkIsDisabledDate(prevYear, prevMonth, day)
-      days.push({ 
-        day, 
+      days.push({
+        day,
         month: prevMonth,
         year: prevYear,
         isCurrentMonth: false,
@@ -97,12 +168,12 @@ function App() {
 
     for (let d = 1; d <= daysInMonth; d++) {
       const isDisabled = checkIsDisabledDate(currentYear, currentMonth, d)
-      days.push({ 
-        day: d, 
+      days.push({
+        day: d,
         month: currentMonth,
         year: currentYear,
         isCurrentMonth: true,
-        isDisabled 
+        isDisabled
       })
     }
 
@@ -112,12 +183,12 @@ function App() {
 
     for (let d = 1; d <= (remaining > 0 ? remaining : remaining + 7); d++) {
       const isDisabled = checkIsDisabledDate(nextYear, nextMonth, d)
-      days.push({ 
-        day: d, 
+      days.push({
+        day: d,
         month: nextMonth,
         year: nextYear,
         isCurrentMonth: false,
-        isDisabled 
+        isDisabled
       })
     }
     return days
@@ -127,6 +198,13 @@ function App() {
     if (!selectedDate) return true
     return checkIsDisabledDate(selectedDate.year, selectedDate.month, selectedDate.day)
   }, [selectedDate])
+
+  const availableTimeSlots = useMemo(
+    () => getAvailableTimeSlots(selectedDate, currentTime),
+    [selectedDate, currentTime]
+  )
+
+  const activeSlotObj = availableTimeSlots.find((slot) => slot.id === selectedSlot)
 
   const selectedDateStr = useMemo(() => {
     if (!selectedDate) return '--'
@@ -138,37 +216,39 @@ function App() {
     return `${dayName}, ${dayFormatted}/${monthFormatted}/${selectedDate.year}`
   }, [selectedDate])
 
-  const getSlotBookedCount = (slotId) => {
+  const getSlotBookedCount = (slotTime) => {
     if (!selectedDateStr || !bookings[selectedDateStr]) return 0
-    return bookings[selectedDateStr][slotId] || 0
+    return bookings[selectedDateStr][slotTime] || 0
   }
 
   const handleDateSelect = (item) => {
     if (!BOOKINGS_ENABLED || item.isDisabled) return
-    
+
     if (item.month !== currentMonth) {
       setCurrentMonth(item.month)
       setCurrentYear(item.year)
     }
-    
-    setSelectedDate({
+
+    const nextDate = {
       year: item.year,
       month: item.month,
       day: item.day
-    })
+    }
+    setSelectedDate(nextDate)
+    setSelectedSlot(getAvailableTimeSlots(nextDate, currentTime)[0]?.id ?? null)
   }
 
   const handleSlotClick = (slot) => {
     if (!BOOKINGS_ENABLED || isSelectedDateDisabled) return
-    const bookedCount = getSlotBookedCount(slot.id)
-    if (bookedCount >= MAX_SLOTS_PER_TIME) return 
+    const bookedCount = getSlotBookedCount(slot.time)
+    if (bookedCount >= MAX_SLOTS_PER_TIME) return
     setSelectedSlot(slot.id)
   }
 
   const validate = () => {
     const newErrors = {}
     if (!selectedDate || isSelectedDateDisabled) newErrors.date = 'Vui lòng chọn ngày làm việc hợp lệ'
-    if (!selectedSlot) newErrors.slot = 'Vui lòng chọn khung giờ'
+    if (!activeSlotObj) newErrors.slot = 'Vui lòng chọn khung giờ còn hiệu lực'
     if (!artistName.trim()) newErrors.artistName = 'Vui lòng nhập họ và tên nghệ sĩ'
     if (!stageName.trim()) newErrors.stageName = 'Vui lòng nhập nghệ danh'
     if (!snsAccount.trim()) newErrors.snsAccount = 'Vui lòng nhập tài khoản SNS'
@@ -187,7 +267,15 @@ function App() {
     return Object.keys(newErrors).length === 0
   }
 
-  const activeSlotObj = INITIAL_TIME_SLOTS.find(s => s.id === selectedSlot)
+  const resetFormFields = () => {
+    setArtistName('')
+    setStageName('')
+    setSnsAccount('')
+    setMusicChannel('')
+    setPhone('')
+    setEmail('')
+    setErrors({})
+  }
 
   const handleSubmit = async () => {
     if (!BOOKINGS_ENABLED) return
@@ -198,7 +286,8 @@ function App() {
       return
     }
 
-    const currentBooked = getSlotBookedCount(selectedSlot)
+    const slotTimeValue = activeSlotObj ? activeSlotObj.time : ''
+    const currentBooked = getSlotBookedCount(slotTimeValue)
     if (currentBooked >= MAX_SLOTS_PER_TIME) {
       alert('Khung giờ này vừa mới hết chỗ, vui lòng chọn khung giờ khác!')
       return
@@ -206,19 +295,21 @@ function App() {
 
     setLoading(true)
 
+    const trimmedPhone = phone.trim()
     const payload = {
       bookingDate: selectedDateStr,
-      timeSlot: activeSlotObj ? activeSlotObj.time : '',
-      artistName: artistName,
-      stageName: stageName,
-      snsAccount: snsAccount,
-      musicChannel: musicChannel,
-      phone: phone,
-      email: email
+      timeSlot: slotTimeValue,
+      artistName: artistName.trim(),
+      stageName: stageName.trim(),
+      snsAccount: snsAccount.trim(),
+      musicChannel: musicChannel.trim(),
+      phone: trimmedPhone,
+      email: email.trim(),
+      maxSlots: MAX_SLOTS_PER_TIME
     }
 
     try {
-      await fetch(GOOGLE_SCRIPT_URL, {
+      const response = await fetch(GOOGLE_SCRIPT_URL, {
         method: 'POST',
         headers: {
           'Content-Type': 'text/plain;charset=utf-8',
@@ -226,24 +317,39 @@ function App() {
         body: JSON.stringify(payload)
       })
 
-      setBookings(prev => {
+      const result = await response.json()
+
+      if (result.status === 'full') {
+        setLoading(false)
+        alert(result.message || 'Khung giờ này đã đủ số lượng đăng ký.')
+        fetchBookedSlots()
+        return
+      }
+
+      if (result.status !== 'success') {
+        throw new Error(result.message || 'Không thể lưu đăng ký.')
+      }
+
+      setBookings((prev) => {
         const dateBookings = prev[selectedDateStr] || {}
-        const currentSlotCount = dateBookings[selectedSlot] || 0
+        const currentSlotCount = dateBookings[slotTimeValue] || 0
         return {
           ...prev,
           [selectedDateStr]: {
             ...dateBookings,
-            [selectedSlot]: currentSlotCount + 1
+            [slotTimeValue]: currentSlotCount + 1
           }
         }
       })
 
+      setConfirmedPhone(trimmedPhone)
       setLoading(false)
       setShowModal(true)
+      resetFormFields()
     } catch (error) {
       console.error('Lỗi khi gửi dữ liệu:', error)
       setLoading(false)
-      alert('Đã xảy ra lỗi khi gửi đăng ký. Vui lòng thử lại!')
+      alert('Đã xảy ra lỗi khi gửi đăng ký: ' + error.message)
     }
   }
 
@@ -264,10 +370,10 @@ function App() {
         </div>
 
         <div className="header-action-wrapper">
-          <a 
-            href="https://www.appa.org.vn/" 
-            target="_blank" 
-            rel="noopener noreferrer" 
+          <a
+            href="https://www.appa.org.vn/"
+            target="_blank"
+            rel="noopener noreferrer"
             className="header-back"
           >
             VỀ TRANG CHỦ
@@ -276,8 +382,8 @@ function App() {
       </header>
 
       {/* ===== HERO BANNER ===== */}
-      <section 
-        className="hero" 
+      <section
+        className="hero"
         style={{ backgroundImage: `url(${heroBg})` }}
       >
         <div className="hero-content">
@@ -290,10 +396,10 @@ function App() {
         </div>
 
         <div className="hero-cta-wrapper">
-          <a 
-            href="https://works.search.appa.org.vn/" 
-            target="_blank" 
-            rel="noopener noreferrer" 
+          <a
+            href="https://works.search.appa.org.vn/"
+            target="_blank"
+            rel="noopener noreferrer"
             className="hero-cta"
           >
             TRA CỨU BÀI HÁT
@@ -304,7 +410,7 @@ function App() {
       {/* ===== MAIN BODY LAYOUT ===== */}
       <main className="main-layout">
         <div className="left-column">
-          
+
           {/* SECTION 1: CHỌN LỊCH HẸN */}
           <div className="booking-card">
             <div className="card-section-title">
@@ -322,12 +428,12 @@ function App() {
             <div className="booking-picker-grid">
               <div className="calendar-box">
                 <div className="cal-sub-label">Ngày đến làm việc</div>
-                
+
                 <div className="mini-calendar">
                   <div className="mini-cal-header">
                     <div className="select-group">
-                      <select 
-                        value={currentMonth} 
+                      <select
+                        value={currentMonth}
                         disabled={!BOOKINGS_ENABLED}
                         onChange={(e) => setCurrentMonth(Number(e.target.value))}
                       >
@@ -335,8 +441,8 @@ function App() {
                           <option key={idx} value={idx}>{m}</option>
                         ))}
                       </select>
-                      <select 
-                        value={currentYear} 
+                      <select
+                        value={currentYear}
                         disabled={!BOOKINGS_ENABLED}
                         onChange={(e) => setCurrentYear(Number(e.target.value))}
                       >
@@ -355,11 +461,11 @@ function App() {
 
                   <div className="mini-cal-days">
                     {calendarDays.map((item, index) => {
-                      const isSelected = selectedDate && 
-                        item.day === selectedDate.day && 
-                        item.month === selectedDate.month && 
+                      const isSelected = selectedDate &&
+                        item.day === selectedDate.day &&
+                        item.month === selectedDate.month &&
                         item.year === selectedDate.year
-                      
+
                       let dayClass = 'day-cell'
                       if (!item.isCurrentMonth) dayClass += ' other-month'
                       if (item.isDisabled) dayClass += ' is-disabled'
@@ -388,15 +494,19 @@ function App() {
 
               <div className="slots-box">
                 <div className="cal-sub-label">Khung giờ làm việc (Tối đa 3 slot/khung giờ)</div>
-                
+
                 {isSelectedDateDisabled ? (
                   <div className="disabled-day-notice">
                     Trung tâm không làm việc vào Thứ 7, Chủ Nhật và các ngày Lễ. Vui lòng chọn ngày khác trên lịch.
                   </div>
+                ) : availableTimeSlots.length === 0 ? (
+                  <div className="disabled-day-notice">
+                    Không còn khung giờ phù hợp trong ngày. Vui lòng chọn ngày làm việc khác.
+                  </div>
                 ) : (
                   <div className="slots-grid-2col">
-                    {INITIAL_TIME_SLOTS.map((slot) => {
-                      const bookedCount = getSlotBookedCount(slot.id)
+                    {availableTimeSlots.map((slot) => {
+                      const bookedCount = getSlotBookedCount(slot.time)
                       const isFull = bookedCount >= MAX_SLOTS_PER_TIME
                       const isSelected = selectedSlot === slot.id && !isFull
 
@@ -569,8 +679,8 @@ function App() {
 
               <div className="summary-label" style={{ marginTop: 16 }}>Khung giờ</div>
               <div className="summary-value-highlight">
-                {!isSelectedDateDisabled && activeSlotObj && getSlotBookedCount(activeSlotObj.id) < MAX_SLOTS_PER_TIME 
-                  ? activeSlotObj.time 
+                {!isSelectedDateDisabled && activeSlotObj && getSlotBookedCount(activeSlotObj.time) < MAX_SLOTS_PER_TIME
+                  ? activeSlotObj.time
                   : 'Chưa chọn'}
               </div>
             </div>
@@ -590,6 +700,10 @@ function App() {
               <div className="note-item">
                 <span className="check-icon">✓</span>
                 <span>Thông tin xác nhận lịch hẹn sẽ gửi tự động qua Zalo</span>
+              </div>
+              <div className="note-item">
+                <span className="check-icon">✓</span>
+                <span>nếu có thay đổi lịch hẹn, hãy liên hệ qua zalo ( bấm vào liên kết Zalo APPA CMC )</span>
               </div>
             </div>
           </div>
@@ -612,21 +726,28 @@ function App() {
                 <span className="contact-text font-bold">cmc@appa.org.vn</span>
               </div>
 
-              <div className="contact-row">
-                <img 
-                  src={zaloIcon} 
-                  alt="Zalo Icon" 
-                  style={{ width: 20, height: 20, objectFit: 'contain' }} 
+              <div className="contact-row-zalo">
+                <div className="contact-row">
+                  <img
+                    src={zaloIcon}
+                    alt="Zalo Icon"
+                    style={{ width: 20, height: 20, objectFit: 'contain' }}
+                  />
+                  <a
+                    href="https://zalo.me/1529737094895409932"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="contact-text font-bold"
+                    style={{ color: '#0f52ba', textDecoration: 'none' }}
+                  >
+                    Zalo APPA CMC
+                  </a>
+                </div>
+                <img
+                  src={qrZalo}
+                  alt="QR Zalo APPA CMC"
+                  className="zalo-qr-image"
                 />
-                <a 
-                  href="https://zalo.me/1529737094895409932" 
-                  target="_blank" 
-                  rel="noopener noreferrer" 
-                  className="contact-text font-bold"
-                  style={{ color: '#0f52ba', textDecoration: 'none' }}
-                >
-                  Zalo APPA CMC
-                </a>
               </div>
 
               <div className="contact-row">
@@ -639,14 +760,14 @@ function App() {
             </div>
           </div>
 
-          <button 
+          <button
             className="btn-submit-booking"
             onClick={handleSubmit}
             disabled={!BOOKINGS_ENABLED || loading || isSelectedDateDisabled}
           >
             {loading ? 'ĐANG XỬ LÝ...' : BOOKINGS_ENABLED ? 'ĐĂNG KÝ LỊCH HẸN' : 'TẠM NGỪNG NHẬN ĐĂNG KÝ'}
           </button>
-          
+
         </div>
       </main>
 
@@ -753,7 +874,7 @@ function App() {
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-icon">&#10003;</div>
             <h3>Đăng ký thành công!</h3>
-            <p>Thông tin lịch hẹn đã được gửi tới Zalo của số điện thoại <b>{phone}</b>.</p>
+            <p>Thông tin lịch hẹn đã được gửi tới Zalo của số điện thoại <b>{confirmedPhone || phone}</b>.</p>
             <button className="modal-close" onClick={() => setShowModal(false)}>Đóng</button>
           </div>
         </div>
