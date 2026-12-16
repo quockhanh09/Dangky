@@ -37,42 +37,24 @@ const INITIAL_TIME_SLOTS = [
   { id: 7, time: '16:00 - 17:00' },
 ]
 
-const MINIMUM_NOTICE_IN_HOURS = 2
-const LAST_WORKING_HOUR = 17
+const MINIMUM_NOTICE_IN_HOURS = 3
 
 function getSlotStartTime(slot, selectedDate) {
   const [hour, minute] = slot.time.split(' - ')[0].split(':').map(Number)
   return new Date(selectedDate.year, selectedDate.month, selectedDate.day, hour, minute)
 }
 
-function getSlotEndHour(slot) {
-  return Number(slot.time.split(' - ')[1].split(':')[0])
+// Khung giờ bị khoá (xám, không bấm được) nếu thời điểm bắt đầu cách hiện tại chưa đủ 3 tiếng
+function isSlotTooSoon(slot, selectedDate, currentTime) {
+  if (!selectedDate) return true
+  const slotStart = getSlotStartTime(slot, selectedDate)
+  const earliestBookableTime = new Date(currentTime.getTime() + MINIMUM_NOTICE_IN_HOURS * 60 * 60 * 1000)
+  return slotStart < earliestBookableTime
 }
 
-function getAvailableTimeSlots(selectedDate, currentTime) {
-  if (!selectedDate) return []
-
-  const today = new Date(
-    currentTime.getFullYear(),
-    currentTime.getMonth(),
-    currentTime.getDate()
-  )
-  const selectedDay = new Date(
-    selectedDate.year,
-    selectedDate.month,
-    selectedDate.day
-  )
-
-  if (selectedDay < today) return []
-
-  const earliestStartTime = new Date(currentTime)
-  earliestStartTime.setHours(currentTime.getHours() + MINIMUM_NOTICE_IN_HOURS)
-  const isToday = selectedDay.getTime() === today.getTime()
-
-  return INITIAL_TIME_SLOTS.filter((slot) => (
-    getSlotEndHour(slot) <= LAST_WORKING_HOUR &&
-    (!isToday || getSlotStartTime(slot, selectedDate) >= earliestStartTime)
-  ))
+function getFirstAvailableSlotId(selectedDate, currentTime) {
+  const slot = INITIAL_TIME_SLOTS.find((s) => !isSlotTooSoon(s, selectedDate, currentTime))
+  return slot ? slot.id : null
 }
 
 function App() {
@@ -90,7 +72,7 @@ function App() {
       month: currentTime.getMonth(),
       day: currentTime.getDate()
     }
-    return getAvailableTimeSlots(today, currentTime)[0]?.id ?? null
+    return getFirstAvailableSlotId(today, currentTime)
   })
 
   const [artistName, setArtistName] = useState('')
@@ -199,12 +181,15 @@ function App() {
     return checkIsDisabledDate(selectedDate.year, selectedDate.month, selectedDate.day)
   }, [selectedDate])
 
-  const availableTimeSlots = useMemo(
-    () => getAvailableTimeSlots(selectedDate, currentTime),
+  const timeSlotsWithStatus = useMemo(
+    () => INITIAL_TIME_SLOTS.map((slot) => ({
+      ...slot,
+      isTooSoon: isSlotTooSoon(slot, selectedDate, currentTime)
+    })),
     [selectedDate, currentTime]
   )
 
-  const activeSlotObj = availableTimeSlots.find((slot) => slot.id === selectedSlot)
+  const activeSlotObj = timeSlotsWithStatus.find((slot) => slot.id === selectedSlot)
 
   const selectedDateStr = useMemo(() => {
     if (!selectedDate) return '--'
@@ -221,6 +206,10 @@ function App() {
     return bookings[selectedDateStr][slotTime] || 0
   }
 
+  const isActiveSlotBookable = !!activeSlotObj &&
+    !activeSlotObj.isTooSoon &&
+    getSlotBookedCount(activeSlotObj.time) < MAX_SLOTS_PER_TIME
+
   const handleDateSelect = (item) => {
     if (!BOOKINGS_ENABLED || item.isDisabled) return
 
@@ -235,11 +224,11 @@ function App() {
       day: item.day
     }
     setSelectedDate(nextDate)
-    setSelectedSlot(getAvailableTimeSlots(nextDate, currentTime)[0]?.id ?? null)
+    setSelectedSlot(getFirstAvailableSlotId(nextDate, currentTime))
   }
 
   const handleSlotClick = (slot) => {
-    if (!BOOKINGS_ENABLED || isSelectedDateDisabled) return
+    if (!BOOKINGS_ENABLED || isSelectedDateDisabled || slot.isTooSoon) return
     const bookedCount = getSlotBookedCount(slot.time)
     if (bookedCount >= MAX_SLOTS_PER_TIME) return
     setSelectedSlot(slot.id)
@@ -248,7 +237,7 @@ function App() {
   const validate = () => {
     const newErrors = {}
     if (!selectedDate || isSelectedDateDisabled) newErrors.date = 'Vui lòng chọn ngày làm việc hợp lệ'
-    if (!activeSlotObj) newErrors.slot = 'Vui lòng chọn khung giờ còn hiệu lực'
+    if (!isActiveSlotBookable) newErrors.slot = 'Vui lòng chọn khung giờ còn hiệu lực'
     if (!artistName.trim()) newErrors.artistName = 'Vui lòng nhập họ và tên nghệ sĩ'
     if (!stageName.trim()) newErrors.stageName = 'Vui lòng nhập nghệ danh'
     if (!snsAccount.trim()) newErrors.snsAccount = 'Vui lòng nhập tài khoản SNS'
@@ -287,9 +276,8 @@ function App() {
     }
 
     const slotTimeValue = activeSlotObj ? activeSlotObj.time : ''
-    const currentBooked = getSlotBookedCount(slotTimeValue)
-    if (currentBooked >= MAX_SLOTS_PER_TIME) {
-      alert('Khung giờ này vừa mới hết chỗ, vui lòng chọn khung giờ khác!')
+    if (!isActiveSlotBookable) {
+      alert('Khung giờ này vừa mới hết chỗ hoặc chưa đủ thời gian 3 tiếng để đặt, vui lòng chọn khung giờ khác!')
       return
     }
 
@@ -499,19 +487,16 @@ function App() {
                   <div className="disabled-day-notice">
                     Trung tâm không làm việc vào Thứ 7, Chủ Nhật và các ngày Lễ. Vui lòng chọn ngày khác trên lịch.
                   </div>
-                ) : availableTimeSlots.length === 0 ? (
-                  <div className="disabled-day-notice">
-                    Không còn khung giờ phù hợp trong ngày. Vui lòng chọn ngày làm việc khác.
-                  </div>
                 ) : (
                   <div className="slots-grid-2col">
-                    {availableTimeSlots.map((slot) => {
+                    {timeSlotsWithStatus.map((slot) => {
                       const bookedCount = getSlotBookedCount(slot.time)
                       const isFull = bookedCount >= MAX_SLOTS_PER_TIME
-                      const isSelected = selectedSlot === slot.id && !isFull
+                      const isLocked = isFull || slot.isTooSoon
+                      const isSelected = selectedSlot === slot.id && !isLocked
 
                       let slotClass = 'slot-item'
-                      if (isFull) slotClass += ' is-booked'
+                      if (isLocked) slotClass += ' is-booked'
                       else if (isSelected) slotClass += ' is-selected'
                       if (!BOOKINGS_ENABLED) slotClass += ' is-booking-closed'
 
@@ -519,12 +504,16 @@ function App() {
                         <button
                           key={slot.id}
                           className={slotClass}
-                          disabled={!BOOKINGS_ENABLED || isFull}
+                          disabled={!BOOKINGS_ENABLED || isLocked}
                           onClick={() => handleSlotClick(slot)}
                         >
                           <div>{slot.time}</div>
                           <span style={{ fontSize: '11px', opacity: 0.85, fontWeight: 'normal' }}>
-                            {isFull ? '(Đã kín)' : `(Còn ${MAX_SLOTS_PER_TIME - bookedCount}/${MAX_SLOTS_PER_TIME} slot)`}
+                            {isFull
+                              ? '(Đã kín)'
+                              : slot.isTooSoon
+                                ? '(Cần đặt trước 3 tiếng)'
+                                : `(Còn ${MAX_SLOTS_PER_TIME - bookedCount}/${MAX_SLOTS_PER_TIME} slot)`}
                           </span>
                         </button>
                       )
@@ -679,7 +668,7 @@ function App() {
 
               <div className="summary-label" style={{ marginTop: 16 }}>Khung giờ</div>
               <div className="summary-value-highlight">
-                {!isSelectedDateDisabled && activeSlotObj && getSlotBookedCount(activeSlotObj.time) < MAX_SLOTS_PER_TIME
+                {!isSelectedDateDisabled && isActiveSlotBookable
                   ? activeSlotObj.time
                   : 'Chưa chọn'}
               </div>
@@ -696,10 +685,6 @@ function App() {
               <div className="note-item">
                 <span className="check-icon">✓</span>
                 <span>Mỗi khung giờ chỉ nhận tối đa 3 lượt đăng ký</span>
-              </div>
-              <div className="note-item">
-                <span className="check-icon">✓</span>
-                <span>Thông tin xác nhận lịch hẹn sẽ gửi tự động qua Zalo</span>
               </div>
               <div className="note-item">
                 <span className="check-icon">✓</span>
