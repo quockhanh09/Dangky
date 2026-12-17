@@ -11,7 +11,7 @@ import qrZalo from './assets/qr-zalo.jpg'
 const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzD7AVwQoWvYkUyzHGVM9XFqvwAm8cX5C_kkn_MExe7u_S0EE-H7xsYJvw6JLrBB5ks/exec'
 
 // API của CMS để lưu đăng ký lịch làm việc vào cơ sở dữ liệu
-const CMS_API_URL = 'http://localhost:4000/api'
+const CMS_API_URL = import.meta.env.VITE_CMS_API_URL || 'http://localhost:4000/api'
 
 const BOOKINGS_ENABLED = true
 const MAX_SLOTS_PER_TIME = 3
